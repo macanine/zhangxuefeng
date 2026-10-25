@@ -1,3 +1,4 @@
+import json
 import math
 import random
 import re
@@ -6,61 +7,64 @@ import time
 from geopy.distance import geodesic
 
 from driver import location
+from util.coordinates import gcj02_to_wgs84
+from util.route import parse_route
 
 try:
     import config as _config_module
 
+    def _refresh_cfg():
+        return _config_module.config.refresh()
+
     def _cfg(key, default):
         return getattr(_config_module.config, key, default)
 except Exception:
+    def _refresh_cfg():
+        return None
+
     def _cfg(key, default):
         return default
 
 
-def bd09Towgs84(position):
-    wgs_p = {}
+MIN_DT = 0.01
+MAX_LAP_POINTS = 500000
+MAX_FIT_POINTS = 200000
 
-    x_pi = 3.14159265358979324 * 3000.0 / 180.0
-    pi = 3.141592653589793238462643383
-    a = 6378245.0
-    ee = 0.00669342162296594323
 
-    def transform_lat(x, y):
-        ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * math.sqrt(abs(x))
-        ret += (20.0 * math.sin(6.0 * x * pi) + 20.0 * math.sin(2.0 * x * pi)) * 2.0 / 3.0
-        ret += (20.0 * math.sin(y * pi) + 40.0 * math.sin(y / 3.0 * pi)) * 2.0 / 3.0
-        ret += (160.0 * math.sin(y / 12.0 * pi) + 320 * math.sin(y * pi / 30.0)) * 2.0 / 3.0
-        return ret
+def _finite(value, name, minimum=0, maximum=None, strict=False):
+    try:
+        if isinstance(value, bool):
+            raise ValueError
+        number = float(value)
+        if (not math.isfinite(number) or number < minimum or
+                (strict and number == minimum) or
+                (maximum is not None and number > maximum)):
+            raise ValueError
+    except (ValueError, TypeError, OverflowError) as exc:
+        bound = f"{minimum}～{maximum}" if maximum is not None else f">{'=' if not strict else ''}{minimum}"
+        raise ValueError(f"{name} 无效；请设置有限数值（{bound}）。") from exc
+    return number
 
-    def transform_lon(x, y):
-        ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * math.sqrt(abs(x))
-        ret += (20.0 * math.sin(6.0 * x * pi) + 20.0 * math.sin(2.0 * x * pi)) * 2.0 / 3.0
-        ret += (20.0 * math.sin(x * pi) + 40.0 * math.sin(x / 3.0 * pi)) * 2.0 / 3.0
-        ret += (150.0 * math.sin(x / 12.0 * pi) + 300.0 * math.sin(x / 30.0 * pi)) * 2.0 / 3.0
-        return ret
 
-    x = position['lng'] - 0.0065
-    y = position['lat'] - 0.006
-    z = math.sqrt(x * x + y * y) - 0.00002 * math.sin(y * x_pi)
-    theta = math.atan2(y, x) - 0.000003 * math.cos(x * x_pi)
+def _sampling(v, dt):
+    return (_finite(v, "速度", strict=True),
+            _finite(dt, "dt 定位间隔", MIN_DT, 60))
 
-    gcj_lng = z * math.cos(theta)
-    gcj_lat = z * math.sin(theta)
 
-    d_lat = transform_lat(gcj_lng - 105.0, gcj_lat - 35.0)
-    d_lng = transform_lon(gcj_lng - 105.0, gcj_lat - 35.0)
+def _sample_budget(count):
+    if not math.isfinite(count) or count > MAX_LAP_POINTS:
+        raise ValueError("每圈采样超过 500000 点；请增大 dt、提高配速速度或缩短路线。")
 
-    rad_lat = gcj_lat / 180.0 * pi
-    magic = math.sin(rad_lat)
-    magic = 1 - ee * magic * magic
-    sqrt_magic = math.sqrt(magic)
 
-    d_lng = (d_lng * 180.0) / (a / sqrt_magic * math.cos(rad_lat) * pi)
-    d_lat = (d_lat * 180.0) / (a * (1 - ee) / (magic * sqrt_magic) * pi)
-
-    wgs_p["lat"] = gcj_lat * 2 - gcj_lat - d_lat
-    wgs_p["lng"] = gcj_lng * 2 - gcj_lng - d_lng
-    return wgs_p
+def _route_points(loc):
+    try:
+        content = json.dumps(loc, allow_nan=False)
+    except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+        raise ValueError("路线坐标无效；请检查有限经纬度并重新保存路线。") from exc
+    points = parse_route(content)
+    if loop_length(points) < 0.1:
+        raise ValueError("路线长度不足 0.1 米；请重新绘制至少 3 个有间距的点。")
+    return points
 
 
 def geodistance(p1, p2):
@@ -68,21 +72,37 @@ def geodistance(p1, p2):
 
 
 def parse_pace(pace):
-    if pace is None:
-        return None
-    if isinstance(pace, (int, float)):
-        sec = float(pace)
-        if sec <= 0:
-            raise ValueError(f"非法 pace: {pace}")
-        return sec
-    s = str(pace).strip().replace("’", "'").replace("”", '"').replace("″", '"')
-    if not s:
-        return None
-    m = re.match(r"^(\d+)\s*[:'分]\s*(\d+(?:\.\d+)?)\s*(?:\"|秒)?$", s)
-    sec = int(m.group(1)) * 60 + float(m.group(2)) if m else float(s)
-    if sec <= 0:
-        raise ValueError(f"非法 pace: {pace}")
-    return sec
+    if pace is None or (isinstance(pace, str) and not pace.strip()):
+        raise ValueError('pace 不能为空；请设置如 "4:25" 的配速。')
+    try:
+        if isinstance(pace, bool):
+            raise ValueError
+        if isinstance(pace, str):
+            text = pace.strip().replace("’", "'").replace("”", '"').replace("″", '"')
+            match = re.fullmatch(r"(\d+)\s*[:'分]\s*(\d+(?:\.\d+)?)\s*(?:\"|秒)?", text)
+            if match:
+                seconds = float(match.group(2))
+                if seconds >= 60:
+                    raise ValueError
+                pace = int(match.group(1))*60 + seconds
+        return _finite(pace, "pace（秒/公里）", strict=True)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError('配速无效；请设置有限正数秒/公里或 "4:25"（秒数小于 60）。') from exc
+
+
+def _as_bool(v, default=True):
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return default
+    if isinstance(v, (int, float)):
+        return bool(v)
+    s = str(v).strip().lower()
+    if s in ("true", "1", "yes", "y", "on"):
+        return True
+    if s in ("false", "0", "no", "n", "off", ""):
+        return False
+    return default
 
 
 def resolve_speed(pace=None):
@@ -91,7 +111,7 @@ def resolve_speed(pace=None):
     sec = parse_pace(pace)
     if sec is None:
         raise ValueError("pace 不能为空, 如 \"4:25\"")
-    return 1000.0 / sec
+    return _finite(1000.0 / sec, "配速换算速度", strict=True)
 
 
 def speed_to_pace_str(v):
@@ -110,8 +130,14 @@ def _catmull_rom_1d(p0, p1, p2, p3, t):
 
 
 def fit_closed_curve(loc, samples_per_segment=8):
+    samples = _finite(samples_per_segment, "fit_samples", 1, 1000)
+    if not samples.is_integer():
+        raise ValueError("fit_samples 必须为整数；请设置如 8。")
+    samples_per_segment = int(samples)
     n = len(loc)
-    if n < 3 or samples_per_segment < 1:
+    if n * samples_per_segment > MAX_FIT_POINTS:
+        raise ValueError("拟合超过 200000 点；请降低 fit_samples 或减少路线点数。")
+    if n < 3:
         return [p.copy() for p in loc]
     out = []
     for i in range(n):
@@ -129,6 +155,7 @@ def fit_closed_curve(loc, samples_per_segment=8):
 
 
 def resample_constant_speed(loc, v, dt):
+    v, dt = _sampling(v, dt)
     n = len(loc)
     if n == 0:
         return []
@@ -141,15 +168,15 @@ def resample_constant_speed(loc, v, dt):
     total = sum(seg_len)
     if total <= 0:
         return [loc[0].copy()]
-    count = max(1, int(round(total / step)))
+    _sample_budget(total / step)
+    count = max(3, int(round(total / step)))
     out = []
     seg_idx = 0
     seg_start = 0.0
     for k in range(count):
         target = k * total / count
         while (seg_idx < n - 1 and
-               target >= seg_start + seg_len[seg_idx] and
-               seg_len[seg_idx] > 0):
+               target >= seg_start + seg_len[seg_idx]):
             seg_start += seg_len[seg_idx]
             seg_idx += 1
         a = loc[seg_idx]
@@ -182,6 +209,8 @@ def pace_factor_at(s, total, comps, amount=0.10):
 
 
 def resample_variable_speed(loc, base_v, dt, var_s=20.0, seed=None):
+    base_v, dt = _sampling(base_v, dt)
+    var_s = _finite(var_s, "pace_var_s")
     n = len(loc)
     if n == 0:
         return []
@@ -193,6 +222,7 @@ def resample_variable_speed(loc, base_v, dt, var_s=20.0, seed=None):
     total = sum(seg_len)
     if total <= 0:
         return [loc[0].copy()]
+    _sample_budget(total / base_v / dt / 0.65 + 3)
     if not var_s or var_s <= 0:
         return resample_constant_speed(loc, base_v, dt)
 
@@ -231,6 +261,8 @@ def resample_variable_speed(loc, base_v, dt, var_s=20.0, seed=None):
         out.append(point_at(s))
         f = min(1.35, max(0.65, pace_factor_at(s, total, comps, amount)))
         s += base_v * f * dt
+    if len(out) < 3:
+        return resample_constant_speed(loc, base_v, dt)
     return out
 
 
@@ -273,7 +305,7 @@ def add_wander(loc, amp_m=1.0, seed=None, step_m=0.25, step_hz=1.8, dt=0.01):
         dx = (nxt["lng"] - prev["lng"]) * mlng
         dy = (nxt["lat"] - prev["lat"]) * mlat
         norm = math.hypot(dx, dy)
-        if norm <= 1e-9:
+        if norm <= 1e-9 or abs(mlng) < 1e-6:
             out.append(p.copy())
             continue
         nx, ny = -dy / norm, dx / norm
@@ -290,9 +322,11 @@ def add_wander(loc, amp_m=1.0, seed=None, step_m=0.25, step_hz=1.8, dt=0.01):
 def build_lap(loc, v, dt=0.01, fit_curve=None, fit_samples=None,
               wander_m=None, step_m=None, step_hz=None, seed=None, pace_var_s=None):
     if fit_curve is None:
-        fit_curve = _cfg("fit_curve", True)
+        fit_curve = _as_bool(_cfg("fit_curve", True), True)
+    else:
+        fit_curve = _as_bool(fit_curve, True)
     if fit_samples is None:
-        fit_samples = int(_cfg("fit_samples", 8))
+        fit_samples = _cfg("fit_samples", 8)
     if wander_m is None:
         wander_m = float(_cfg("wander_m", 1.0))
     if step_m is None:
@@ -301,9 +335,16 @@ def build_lap(loc, v, dt=0.01, fit_curve=None, fit_samples=None,
         step_hz = float(_cfg("wander_step_hz", 1.8))
     if pace_var_s is None:
         pace_var_s = float(_cfg("pace_var_s", 10.0))
-    pts = [p.copy() for p in loc]
+    v, dt = _sampling(v, dt)
+    wander_m = _finite(wander_m, "wander_m", 0, 100)
+    step_m = _finite(step_m, "wander_step_m", 0, 100)
+    step_hz = _finite(step_hz, "wander_step_hz", 0, 100)
+    pace_var_s = _finite(pace_var_s, "pace_var_s")
+    pts = _route_points(loc)
     if fit_curve:
-        pts = fit_closed_curve(pts, samples_per_segment=max(1, fit_samples))
+        fitted = fit_closed_curve(pts, samples_per_segment=fit_samples)
+        if all(-90 <= p["lat"] <= 90 and -180 <= p["lng"] <= 180 for p in fitted):
+            pts = fitted
     pts = resample_variable_speed(pts, v, dt, var_s=pace_var_s, seed=seed)
     return add_wander(pts, amp_m=wander_m, seed=seed, step_m=step_m, step_hz=step_hz, dt=dt)
 
@@ -343,9 +384,14 @@ def print_banner(loc, v):
     print("=" * 46)
 
 
-def run1(dvt, loc, v, dt=0.01, lap_no=1, totals=None):
-    v = resolve_speed()
-    dt = float(_cfg("dt", dt))
+def run1(dvt, loc, v=None, dt=None, lap_no=1, totals=None):
+    if v is None:
+        v = resolve_speed()
+    if dt is None:
+        dt = float(_cfg("dt", 0.01))
+    else:
+        dt = float(dt)
+    v, dt = _sampling(v, dt)
     lap = build_lap(loc, v, dt=dt, seed=random.randint(0, 2**31 - 1))
     n = len(lap)
     tick = max(1, int(5 / dt))
@@ -354,7 +400,7 @@ def run1(dvt, loc, v, dt=0.01, lap_no=1, totals=None):
     try:
         next_t = time.perf_counter()
         for idx, p in enumerate(lap):
-            location.set_location(dvt, **bd09Towgs84(p))
+            location.set_location(dvt, **gcj02_to_wgs84(p))
             hist.append(p)
             if len(hist) > win + 1:
                 hist.pop(0)
@@ -380,18 +426,30 @@ def run1(dvt, loc, v, dt=0.01, lap_no=1, totals=None):
     return lap_dist, n * dt
 
 
-def run(dvt, loc, v, lap_jitter_s=None):
+def run(dvt, loc, v=None, lap_jitter_s=None, dt=None):
     random.seed()
-    if lap_jitter_s is None:
-        lap_jitter_s = float(_cfg("lap_jitter_s", 15))
-    v = resolve_speed()
-    print_banner(loc, v)
+    loc = _route_points(loc)
+    fixed_v = None if v is None else _finite(v, "速度", strict=True)
+    fixed_jitter = None if lap_jitter_s is None else float(lap_jitter_s)
+    fixed_dt = None if dt is None else float(dt)
+    _refresh_cfg()
+    print_banner(loc, fixed_v if fixed_v is not None else resolve_speed())
     totals = {"dist": 0.0, "time": 0.0, "laps": 0}
     wall_start = time.time()
     while True:
+        _refresh_cfg()
+        current_v = fixed_v if fixed_v is not None else resolve_speed()
+        current_jitter = (fixed_jitter if fixed_jitter is not None
+                          else float(_cfg("lap_jitter_s", 15)))
+        current_dt = fixed_dt if fixed_dt is not None else float(_cfg("dt", 0.01))
+        current_v, current_dt = _sampling(current_v, current_dt)
+        current_jitter = _finite(current_jitter, "lap_jitter_s")
+        if current_jitter >= 1000 / current_v:
+            raise ValueError("lap_jitter_s 必须小于目标配速秒数；请减小每圈配速起伏。")
         totals["laps"] += 1
-        v_lap = 1000 / (1000 / v - (2 * random.random() - 1) * lap_jitter_s)
-        lap_dist, lap_time = run1(dvt, loc, v_lap, lap_no=totals["laps"], totals=totals)
+        v_lap = 1000 / (1000 / current_v - (2 * random.random() - 1) * current_jitter)
+        lap_dist, lap_time = run1(
+            dvt, loc, v_lap, dt=current_dt, lap_no=totals["laps"], totals=totals)
         totals["dist"] += lap_dist
         totals["time"] += lap_time
         avg = fmt_pace(lap_time / lap_dist * 1000 if lap_dist > 0 else 0)

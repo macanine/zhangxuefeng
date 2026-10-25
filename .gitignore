@@ -6,5 +6,6 @@ __pycache__/
 .DS_Store
 *.bak
 *.bak-*
-backups/
+backups/*
+!backups/zjg.bd09.original.json
 .ddi/

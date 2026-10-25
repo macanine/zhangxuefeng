@@ -16,8 +16,10 @@ lockdown 直连 `DvtSecureSocketProxyService`，启动前自动 `auto_mount` 挂
   所有失败走 `die(msg, hint)`（中文原因 + 解决办法），不静默卡死。
 - `run.py`：轨迹流水线 拟合 → 变速重采样 → 跑步摆动；速度唯一来源是 `pace`，
   为空或非法直接抛 `ValueError`，不做任何回退；
-  路线文件是 BD-09，发给手机前必须转 WGS-84（`bd09Towgs84`）。
-- `webui.py`：只用标准库 + `pyyaml`，**不要新增 pip 依赖**。前端模板在
+  路线文件标准为 GCJ-02（高德），只在发送设备前用
+  `util.coordinates.gcj02_to_wgs84(position)` 转 WGS-84；`--pin` 始终直接接受 WGS-84。
+- `webui.py`：WebUI 入口；后端按 `backend/{settings,routes,health,process,http}.py`
+  分工配置、路线、健康检查、进程与 HTTP。只用标准库 + `pyyaml`，**不要新增 pip 依赖**。前端模板在
   `templates/index.html`，JS 按 `static/js/api.js`（请求工具 + `CFG_KEYS`）、
   `app.js`（状态动作）、`map.js`、`ui.js`（渲染）分工。
 - `driver/`：`connect`（配对/隧道，错误带 `hint`；`ensure_developer_image` 负责老系统的
@@ -26,7 +28,12 @@ lockdown 直连 `DvtSecureSocketProxyService`，启动前自动 `auto_mount` 挂
   `ZXF_DDI_MIRROR` 或 `config.yaml` 的 `ddi_dir` / `ddi_mirror` 覆盖）、
   `location`（定位设置/清除）、
   `quic_compat`（qh3 兼容补丁，`ensure_patched` 必须在隧道子进程里调）。
-- `init/`：预检（root/设备/配对/iOS版本/开发者模式）、路线读取、隧道子进程管理。
+- `init/`：预检（设备/配对/iOS版本，iOS 17+ 检查 root，iOS 16+ 检查开发者模式）、路线读取、隧道子进程管理。
+- `util/route.py`：标准 JSON 数组兼容原逗号对象文本，两者都是 GCJ-02；有限经纬度、
+  至少 3 个不同点、最多 20000 点，去连续重复和重复闭合尾点。相对路径以项目目录为基准。
+- `backups/zjg.bd09.original.json`：迁移前原始 BD-09 字节备份，不应递归出现在根目录路线列表。
+- 执行参数须有限；`dt` 为 0.01~60 秒，每圈采样最多 500000 点，拟合最多 200000 点；
+  `lap_jitter_s` 非负且小于配速秒数，每圈刷新配置仍须重新校验。
 - `util/ports.py`：端口占用权威判断。同类服务指纹是 `SERVICE_TAG = "ZXF-WebUI"`
  （HTTP Server 头或 `/api/run/state` 含 running/pid 字段）。只杀同类，拒绝碰其他服务。
 - `config.yaml` / `requirements.txt`：参数与依赖。`qh3==1.9.4` 钉死（与

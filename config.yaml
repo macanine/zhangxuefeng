@@ -1,4 +1,6 @@
-pace: '4:25'
+# 路线为高德 GCJ-02；相对路径以项目目录为基准。
+# dt >= 0.01 秒；每圈最多 500000 采样点；lap_jitter_s 小于 pace 秒数。
+pace: '4:12'
 routeConfig: zjg.json
 dt: 0.01
 fit_curve: true

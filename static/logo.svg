@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="张雪峰跑步控制台">
+  <rect width="64" height="64" fill="#111111"/>
+  <path d="M16 42V24a8 8 0 0 1 8-8h16a8 8 0 0 1 8 8v18" fill="none" stroke="#ffffff" stroke-width="4"/>
+  <path d="M16 42h32" fill="none" stroke="#ffffff" stroke-width="4"/>
+  <rect x="28" y="18" width="8" height="8" fill="#e30613"/>
+</svg>

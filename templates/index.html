@@ -1,215 +1,234 @@
 <!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>张雪峰 · 在浙大，练起来！</title>
-<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/bootstrap.min.css">
-<link rel="stylesheet" href="/static/leaflet.css">
-<style>
-body{background:#f4f6fa;}
-.card-header{min-height:52px;padding-top:.5rem;padding-bottom:.5rem}
-.navbar .badge{font-size:.875rem!important;padding:.25rem .5rem;line-height:1.5;border-radius:.2rem}
-#modeTabs .btn{line-height:1.5}
-.navbar-brand .logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(145deg,#1f2937,#030712);color:#fff;display:inline-grid;place-items:center;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.15),0 4px 10px rgba(0,0,0,.25)}
-.status-dot{width:8px;height:8px;border-radius:50%;background:#cbd5e1;display:inline-block}
-.status-dot.on{background:#16a34a;animation:pulse 1.6s infinite}
-@keyframes pulse{0%{box-shadow:0 0 0 0 #16a34a55}70%{box-shadow:0 0 0 6px transparent}100%{box-shadow:0 0 0 0 transparent}}
-#map{height:400px;border-radius:.5rem;z-index:0}
-#map_fallback{height:400px;width:100%;border-radius:.5rem;background:#f8fafc}
-#log{height:280px;overflow-y:auto;white-space:pre-wrap;font-size:12px;line-height:1.65;background:#0b1220;color:#a7f3d0;border-radius:.5rem;padding:12px 14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-#log:empty::after{content:"暂无日志 — 启动后这里会实时输出…";color:#475569}
-.mono{font-family:ui-monospace,Menlo,monospace}
-.toast-float{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(16px);background:#111827;color:#fff;font-size:13px;padding:10px 18px;border-radius:.6rem;box-shadow:0 12px 30px rgba(0,0,0,.25);opacity:0;transition:all .25s;z-index:1050;max-width:88vw}
-.toast-float.show{opacity:1;transform:translateX(-50%) translateY(0)}
-.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
-.skel{background:linear-gradient(90deg,#eef1f6 25%,#e2e8f0 50%,#eef1f6 75%);background-size:200% 100%;animation:sh 1.2s infinite;border-radius:.5rem;color:transparent!important}
-@keyframes sh{to{background-position:-200% 0}}
-@media(max-width:576px){#map,#map_fallback{height:300px}}
-</style></head><body>
-<nav class="navbar navbar-light bg-white border-bottom sticky-top">
-  <div class="container-lg d-flex align-items-center gap-2 py-2">
-    <a class="navbar-brand d-flex align-items-center gap-2 m-0" href="#">
-      <span class="logo">
-        <svg viewBox="0 0 48 48" width="22" height="22" fill="none" stroke-linecap="round" aria-label="跑步路线">
-          <path d="M22 18 H30 A9 9 0 0 1 30 36 H22 A9 9 0 0 1 22 18 Z" stroke="currentColor" stroke-width="4.2"/>
-          <line x1="4" y1="18" x2="10" y2="18" stroke="#34d399" stroke-width="3"/>
-          <line x1="7" y1="11" x2="13" y2="11" stroke="#34d399" stroke-width="3"/>
-          <circle cx="33" cy="18" r="4.6" fill="#34d399"/>
-        </svg>
-      </span>
-      <span class="lh-1">
-        <strong class="d-block" style="font-size:17px">张雪峰</strong>
-        <small class="text-muted" style="font-size:12px">在浙大，练起来！</small>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#111111">
+  <meta name="description" content="张雪峰本地跑步控制台：连接 iPhone，规划路线，管理配速与定点定位。">
+  <title>张雪峰 · 本地跑步控制台</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/leaflet.css">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<a class="skip-link" href="#workspace">跳到控制台</a>
+
+<header class="topbar">
+  <div class="shell topbar-inner">
+    <a class="brand" href="/" aria-label="张雪峰控制台首页">
+      <img src="/static/logo.svg" alt="" width="40" height="40">
+      <span class="brand-text">
+        <strong>张雪峰<span class="brand-divider">/</span><span class="brand-label">跑步控制台</span></strong>
+        <small>Local Running Studio</small>
       </span>
     </a>
-    <div class="ms-auto d-flex align-items-center gap-2">
-      <span class="badge bg-light text-dark border d-inline-flex align-items-center gap-2 fw-normal" style="font-size:12.5px">
-        <span class="status-dot" id="runDot"></span><span id="runstateTxt">连接中…</span>
-      </span>
-      <button class="btn btn-outline-secondary btn-sm" onclick="refreshAll(true)">刷新</button>
+    <div class="topbar-actions">
+      <span class="connection-status" role="status"><span class="status-dot" id="runDot"></span><span id="runstateTxt">正在连接服务…</span></span>
+      <button id="btnRefresh" class="btn btn-sm btn-outline-secondary" onclick="refreshAll(true)" aria-label="刷新控制台状态">↻<span>刷新</span></button>
     </div>
   </div>
-</nav>
+</header>
 
-<main class="container-lg py-3">
-  <div class="alert alert-warning py-2 small mb-3">停止请点 <strong>停止</strong>（自动清除虚拟定位），不要直接关窗口 / kill。跑起来像“飞”多半是路线里混进了很远的点。</div>
-
-  <div class="row g-3 align-items-start">
-
-    <div class="col-lg-4 d-flex flex-column gap-3">
-      <div class="card">
-        <div class="card-header bg-white d-flex align-items-center">
-          <strong>设备概览</strong><span class="badge bg-success-subtle text-success border ms-2 fw-normal">LIVE</span>
-        </div>
-        <div class="card-body" id="deviceBody"><div class="skel" style="height:90px"></div></div>
-        <div class="card-footer bg-white d-flex align-items-center gap-2">
-          <small class="text-muted" id="updAt">等待首次同步…</small>
-          <div class="form-check form-switch ms-auto d-flex align-items-center gap-1 m-0">
-            <input class="form-check-input" type="checkbox" id="autoRef" checked>
-            <label class="form-check-label text-muted" for="autoRef" style="font-size:12px">自动刷新</label>
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header bg-white d-flex align-items-center">
-          <strong>健康检查</strong>
-          <span class="badge bg-secondary ms-auto fw-normal" id="healthChip">…</span>
-        </div>
-        <div class="card-body">
-          <div class="d-flex align-items-center gap-2 mb-2">
-            <div class="progress flex-grow-1" style="height:8px"><div class="progress-bar bg-success" id="healthBar" style="width:0%"></div></div>
-          </div>
-          <div class="d-flex mb-2">
-            <small class="text-muted" id="healthTitle">启动就绪度</small>
-            <a href="#" id="toggleChecks" class="ms-auto small text-decoration-none" onclick="toggleShowAll(event)">展开全部</a>
-          </div>
-          <div class="list-group list-group-flush" id="checks"><div class="skel" style="height:110px"></div></div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header bg-white"><strong>端口占用</strong></div>
-        <div class="card-body">
-          <div class="row g-2 align-items-center">
-            <div class="col-4"><input id="p_port" class="form-control form-control-sm mono" placeholder="8123"></div>
-            <div class="col-4 d-grid"><button class="btn btn-outline-secondary btn-sm" onclick="portCheck()">检测</button></div>
-            <div class="col-4 d-grid"><button class="btn btn-outline-danger btn-sm" onclick="portKill()">一键 kill</button></div>
-          </div>
-          <small class="text-muted d-block mt-2" id="portmsg">只杀同类服务（本项目 WebUI）。</small>
-        </div>
-      </div>
+<main class="shell" id="workspace">
+  <section class="page-intro">
+    <div class="intro-copy">
+      <p class="eyebrow">Local device control</p>
+      <h1>跑步与定位</h1>
+      <p class="intro-lead">连接设备，选择路线，设置配速。</p>
     </div>
+    <span class="local-badge"><span class="dot"></span>本地控制 · USB 设备连接</span>
+  </section>
 
+  <div class="workspace-grid">
+    <aside class="sidebar">
+      <section class="panel device-panel" aria-labelledby="deviceTitle">
+        <div class="panel-heading"><h2 id="deviceTitle">设备概览</h2><span class="panel-meta">Device</span></div>
+        <div class="panel-body" id="deviceBody"><div class="skel" style="height:110px">正在读取设备</div></div>
+        <div class="panel-footer"><small id="updAt">等待首次同步…</small><label class="auto-switch"><input type="checkbox" id="autoRef" checked>自动同步</label></div>
+      </section>
 
-    <div class="col-lg-8 d-flex flex-column gap-3">
-      <div class="card">
-        <div class="card-header bg-white d-flex align-items-center gap-2 flex-wrap">
-          <div class="btn-group" role="group" aria-label="模式切换" id="modeTabs">
-            <button class="btn btn-sm btn-dark" id="tabRun" onclick="setMode('run')">跑步模式</button>
-            <button class="btn btn-sm btn-outline-secondary" id="tabPin" onclick="setMode('pin')">自由选点</button>
-          </div>
-          <small class="text-muted ms-auto" id="modeHint">沿路线按配速跑</small>
+      <section class="panel" aria-labelledby="healthHeading">
+        <div class="panel-heading"><h2 id="healthHeading">出发前检查</h2><span class="subtle-badge" id="healthChip">待检查</span></div>
+        <div class="panel-body">
+          <div class="progress health-progress" role="progressbar" aria-label="设备就绪检查" aria-valuenow="0" aria-valuemin="0" aria-valuemax="1"><div id="healthBar" class="progress-bar" style="width:0%"></div></div>
+          <div class="health-caption"><span id="healthTitle">正在检查设备与环境</span><button class="text-button" id="toggleChecks" onclick="toggleShowAll(event)" aria-expanded="false">展开全部</button></div>
+          <div id="checks"><div class="skel" style="height:90px">读取检查结果</div></div>
         </div>
-        <div class="card-body">
-          <div id="map"></div>
-          <canvas id="map_fallback" style="display:none"></canvas>
+      </section>
 
+      <div class="quiet-note"><span aria-hidden="true">→</span><p>结束时请点击<strong>停止并清除定位</strong>，等待操作完成后再关闭服务。</p></div>
 
-          <div id="paneRun" class="mt-3">
-            <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
-              <strong id="routeTitle">路线预览</strong>
-              <span class="badge bg-light text-dark border fw-normal" id="runStateBadge">未运行</span>
-              <div class="ms-auto d-flex gap-2">
-                <button id="btnStart" class="btn btn-success btn-sm" onclick="runStart()">启动</button>
-                <button id="btnStop" class="btn btn-outline-danger btn-sm" onclick="runStop()">停止</button>
+      <details class="panel advanced-panel">
+        <summary>高级工具<span>Port</span></summary>
+        <div class="panel-body">
+          <label class="form-label" for="p_port">本地服务端口</label>
+          <div class="port-controls">
+            <input type="number" min="1" max="65535" id="p_port" class="form-control mono" placeholder="8123">
+            <button id="btnPortCheck" class="btn btn-sm btn-outline-secondary" onclick="portCheck()">检测</button>
+          </div>
+          <p class="field-help">仅可结束本项目的同类服务；其他服务请更换端口。</p>
+          <button id="btnPortKill" class="btn btn-sm btn-outline-danger" onclick="portKill()">结束此端口的同类服务</button>
+          <p id="portmsg" class="inline-message" role="status"></p>
+        </div>
+      </details>
+    </aside>
+
+    <div class="main-column">
+      <section class="panel route-panel" aria-label="地图与运行控制">
+        <div class="route-toolbar">
+          <div class="mode-tabs" role="group" aria-label="定位模式">
+            <button id="tabRun" class="active" aria-pressed="true" onclick="setMode('run')">路线跑步</button>
+            <button id="tabPin" aria-pressed="false" onclick="setMode('pin')">定点定位</button>
+          </div>
+          <span id="modeHint">沿路线按配速循环跑步</span>
+        </div>
+        <div class="map-wrap">
+          <div id="map" aria-label="高德 GCJ02 路线地图"></div>
+          <canvas id="map_fallback" style="display:none" aria-label="离线路线预览"></canvas>
+          <button class="map-recenter" onclick="recenterRoute()" title="回到路线全貌">⌖ 回到路线</button>
+          <div class="map-stamp">高德地图 · GCJ02</div>
+        </div>
+        <p class="map-notice" id="mapNotice" role="status" hidden></p>
+        <div class="map-legend">
+          <span><i class="legend-line"></i>试算轨迹</span>
+          <span><i class="legend-point"></i>路线点</span>
+          <span><i class="legend-start"></i>起点</span>
+          <small>预览仅为参数试算，非设备实时位置</small>
+        </div>
+
+        <div class="panel-body route-body">
+          <div id="paneRun">
+            <div class="run-heading">
+              <div class="min-w-0">
+                <p class="eyebrow">Current route</p>
+                <h2 id="routeTitle">正在读取路线…</h2>
               </div>
+              <span class="subtle-badge" id="runStateBadge">未运行</span>
             </div>
-            <div class="d-flex gap-2 flex-wrap mb-2" id="routes"><span class="badge bg-light text-dark border fw-normal">加载中…</span></div>
-            <div class="row g-2 text-center" id="previewStats"></div>
-            <div class="row g-2 align-items-end mt-2">
-              <div class="col-4 col-md-3">
-                <label class="form-label small text-muted mb-1">均匀间距（米）</label>
-                <input id="o_spacing" value="5" class="form-control form-control-sm mono">
-              </div>
-              <div class="col-8 col-md-9 d-flex align-items-center gap-2 flex-wrap">
-                <button class="btn btn-outline-warning btn-sm" onclick="optimizeRoute()">一键均匀化</button>
-                <small class="text-muted" id="optimsg"></small>
-              </div>
+            <div id="routes" class="route-list" aria-label="可用路线"></div>
+            <div class="preview-stats" id="previewStats"><div class="skel" style="height:96px;grid-column:1/-1">正在试算路线</div></div>
+            <div class="run-actions">
+              <button id="btnStart" class="btn btn-primary primary-action" onclick="runStart()" disabled><span aria-hidden="true">▶</span>开始跑步</button>
+              <button id="btnStop" class="btn btn-outline-danger" onclick="runStop()" disabled>停止并清除定位</button>
+              <span id="runHelp">使用已保存的配速与路线</span>
             </div>
-            <details class="mt-2"><summary class="small">新建路线（粘贴百度 BD-09 取点）</summary>
-              <div class="row g-2 mt-2">
-                <div class="col-md-3"><input id="n_file" class="form-control form-control-sm mono" placeholder="park.json"></div>
-                <div class="col-md-9"><input id="n_content" class="form-control form-control-sm mono" placeholder='{"lng":"120.08","lat":"30.31"},{"lng":…}'></div>
+
+            <details class="route-tools">
+              <summary>路线工具<span>均匀化 / 新建</span></summary>
+              <div class="tool-section">
+                <label for="o_spacing" class="form-label">均匀采样间距（米）</label>
+                <div class="tool-input-row">
+                  <input type="number" id="o_spacing" class="form-control mono" value="5" min="1" max="50" step="0.5">
+                  <button id="btnOptimize" class="btn btn-outline-secondary" onclick="optimizeRoute()">均匀化当前路线</button>
+                </div>
+                <p class="field-help">按指定间距重采样当前路线，改善路线点分布。</p>
+                <p id="optimsg" class="inline-message" role="status"></p>
               </div>
-              <div class="d-flex align-items-center gap-2 mt-2">
-                <button class="btn btn-primary btn-sm" onclick="createRoute()">保存并设为当前路线</button>
-                <small class="text-muted" id="routemsg"></small>
+              <div class="tool-section">
+                <h3>新建 GCJ02 路线</h3>
+                <label class="form-label" for="n_file">路线文件名</label>
+                <input id="n_file" class="form-control mono" placeholder="如 park.json" autocomplete="off">
+                <label class="form-label" for="n_content" style="margin-top:20px">高德 GCJ02 坐标</label>
+                <textarea id="n_content" class="form-control mono" rows="4" placeholder='[{"lng":120.083,"lat":30.304},{"lng":120.084,"lat":30.305},…]' spellcheck="false"></textarea>
+                <p class="field-help">支持 JSON 数组或逗号分隔的坐标对象，至少 3 个不同点。请使用新文件名。</p>
+                <button id="btnCreateRoute" class="btn btn-outline-secondary" onclick="createRoute()">新建并选用路线</button>
+                <p id="routemsg" class="inline-message" role="status"></p>
               </div>
             </details>
           </div>
 
-
-          <div id="panePin" class="mt-3 d-none">
-            <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
-              <strong>定点定位</strong>
-              <span class="badge bg-light text-dark border fw-normal" id="pinStateBadge">未定点</span>
-              <small class="text-muted ms-auto">在地图上点一下，再设为手机定位</small>
+          <div id="panePin" class="d-none">
+            <div class="run-heading">
+              <div class="min-w-0">
+                <p class="eyebrow">Pick a place</p>
+                <h2>把定位放在这里</h2>
+              </div>
+              <span class="subtle-badge" id="pinStateBadge">未定点</span>
             </div>
-            <div class="row g-2 align-items-end">
-              <div class="col-6 col-md-3">
-                <label class="form-label small text-muted mb-1">纬度 lat</label>
-                <input id="pinLat" class="form-control form-control-sm mono" placeholder="30.304123">
+            <p class="section-description">点击地图选点，或输入高德 GCJ02 经纬度，再确认应用到设备。</p>
+            <div class="pin-fields">
+              <div class="pin-field"><label class="form-label" for="pinLat">纬度</label><input type="number" min="-90" max="90" step="any" id="pinLat" class="form-control mono" placeholder="30.304123"></div>
+              <div class="pin-field"><label class="form-label" for="pinLng">经度</label><input type="number" min="-180" max="180" step="any" id="pinLng" class="form-control mono" placeholder="120.085456"></div>
+            </div>
+            <div class="run-actions">
+              <button id="btnPinSet" class="btn btn-primary primary-action" onclick="pinSet()" disabled>设为手机定位</button>
+              <button id="btnPinClear" class="btn btn-outline-danger" onclick="pinClear()" disabled>停止并清除定位</button>
+            </div>
+            <p id="pinMsg" class="inline-message" role="status">选点、输入与地图均使用 GCJ02，服务发送设备前自动转换 WGS84。跑步与定点不可同时运行。</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="cfgCard" aria-labelledby="configTitle">
+        <div class="panel-heading"><div><h2 id="configTitle">跑步参数</h2></div><span class="subtle-badge" id="cfgDirtyBadge">已同步</span></div>
+        <div class="panel-body">
+          <p class="config-lead">从一个舒服的配速开始，再微调步伐。</p>
+          <fieldset class="config-group">
+            <legend>节奏与采样</legend>
+            <div class="config-grid">
+              <div class="config-field">
+                <label for="c_pace">目标配速<span>分:秒 / 公里</span></label>
+                <input id="c_pace" class="form-control mono" placeholder="4:25" autocomplete="off" aria-describedby="paceHelp">
+                <p id="paceHelp" class="field-help">速度由配速决定，支持自定义分钟与秒数。</p>
+                <div class="pace-presets" aria-label="配速快捷填入"><button onclick="setPace('4:30')">4′30″</button><button onclick="setPace('5:30')">5′30″</button><button onclick="setPace('6:30')">6′30″</button></div>
               </div>
-              <div class="col-6 col-md-3">
-                <label class="form-label small text-muted mb-1">经度 lng</label>
-                <input id="pinLng" class="form-control form-control-sm mono" placeholder="120.085456">
-              </div>
-              <div class="col-12 col-md-6 d-flex gap-2">
-                <button id="btnPinSet" class="btn btn-primary btn-sm flex-grow-1" onclick="pinSet()">设为手机定位</button>
-                <button id="btnPinClear" class="btn btn-outline-danger btn-sm flex-grow-1" onclick="pinClear()">清除定位</button>
+              <div class="config-field">
+                <label for="c_dt">定位更新间隔<span>秒</span></label>
+                <input type="number" min="0.01" max="60" step="0.01" id="c_dt" class="form-control mono">
+                <p class="field-help">每次向设备发送定位的间隔。</p>
               </div>
             </div>
-            <small class="text-muted d-block mt-2" id="pinMsg">地图坐标系 WGS-84，与手机一致，无需转换。跑步与定点同一时间只能开一个。</small>
+          </fieldset>
+          <fieldset class="config-group">
+            <legend>路线拟合</legend>
+            <div class="config-grid">
+              <div class="config-field">
+                <label for="c_fit_curve">平滑曲线</label>
+                <select id="c_fit_curve" class="form-select"><option value="true">开启 · 平滑路线转弯</option><option value="false">关闭 · 保留原始折线</option></select>
+                <p class="field-help">适合环形路线，减少转弯处的突变。</p>
+              </div>
+              <div class="config-field">
+                <label for="c_fit_samples">拟合采样数<span>点</span></label>
+                <input type="number" min="1" max="64" step="1" id="c_fit_samples" class="form-control mono">
+                <p class="field-help">曲线拟合精度，过高会增加计算量。</p>
+              </div>
+            </div>
+          </fieldset>
+          <fieldset class="config-group">
+            <legend>自然步伐</legend>
+            <div class="config-grid three-cols">
+              <div class="config-field"><label for="c_wander_m">左右摆动<span>米</span></label><input type="number" min="0" max="20" step="0.1" id="c_wander_m" class="form-control mono"><p class="field-help">横向偏离路线的幅度。</p></div>
+              <div class="config-field"><label for="c_wander_step_m">步伐起伏<span>米</span></label><input type="number" min="0" max="5" step="0.1" id="c_wander_step_m" class="form-control mono"><p class="field-help">每步的微小位置变化。</p></div>
+              <div class="config-field"><label for="c_wander_step_hz">步频<span>Hz</span></label><input type="number" min="0.1" max="10" step="0.1" id="c_wander_step_hz" class="form-control mono"><p class="field-help">每秒的步伐摆动频率。</p></div>
+              <div class="config-field"><label for="c_pace_var_s">圈内配速波动<span>秒</span></label><input type="number" min="0" max="600" step="1" id="c_pace_var_s" class="form-control mono"><p class="field-help">一圈内的速度快慢变化。</p></div>
+              <div class="config-field"><label for="c_lap_jitter_s">圈间配速波动<span>秒</span></label><input type="number" min="0" max="600" step="1" id="c_lap_jitter_s" class="form-control mono"><p class="field-help">每圈的随机变化，小于目标配速秒数。</p></div>
+            </div>
+          </fieldset>
+          <div class="config-actions">
+            <button id="btnSaveCfg" class="btn btn-primary" onclick="saveCfg()">保存并同步预览</button>
+            <button id="btnReloadCfg" class="btn btn-outline-secondary" onclick="loadCfg(true)">重载已保存配置</button>
+            <span id="cfgmsg" class="inline-message" role="status">配置正在同步…</span>
           </div>
+          <p class="field-help">运行中保存的参数将在下一圈生效；试算基于已保存配置。</p>
         </div>
-      </div>
+      </section>
 
-      <div class="card" id="cfgCard">
-        <div class="card-header bg-white"><strong>仿真参数</strong><small class="text-muted ms-2">配速决定速度</small></div>
-        <div class="card-body">
-          <div class="row g-2">
-            <div class="col-6 col-md-4"><label class="form-label small text-muted mb-1">pace 配速（分/km）</label><input id="c_pace" class="form-control form-control-sm mono" placeholder="4:25"></div>
-            <div class="col-6 col-md-4"><label class="form-label small text-muted mb-1">dt（秒/点）</label><input id="c_dt" class="form-control form-control-sm mono"></div>
-            <div class="col-6 col-md-4"><label class="form-label small text-muted mb-1">fit_curve</label><input id="c_fit_curve" class="form-control form-control-sm mono"></div>
-            <div class="col-6 col-md-4"><label class="form-label small text-muted mb-1">fit_samples</label><input id="c_fit_samples" class="form-control form-control-sm mono"></div>
-            <div class="col-6 col-md-4"><label class="form-label small text-muted mb-1">wander_m（左右 米）</label><input id="c_wander_m" class="form-control form-control-sm mono"></div>
-            <div class="col-6 col-md-4"><label class="form-label small text-muted mb-1">wander_step_m（起伏 米）</label><input id="c_wander_step_m" class="form-control form-control-sm mono"></div>
-            <div class="col-6 col-md-4"><label class="form-label small text-muted mb-1">wander_step_hz（步频 Hz）</label><input id="c_wander_step_hz" class="form-control form-control-sm mono"></div>
-            <div class="col-6 col-md-4"><label class="form-label small text-muted mb-1">pace_var_s（圈内 秒）</label><input id="c_pace_var_s" class="form-control form-control-sm mono"></div>
-            <div class="col-6 col-md-4"><label class="form-label small text-muted mb-1">lap_jitter_s（圈间 秒）</label><input id="c_lap_jitter_s" class="form-control form-control-sm mono"></div>
-          </div>
-          <div class="d-flex gap-2 mt-3">
-            <button class="btn btn-primary btn-sm" onclick="saveCfg()">保存配置</button>
-            <button class="btn btn-outline-secondary btn-sm" onclick="loadCfg()">重载</button>
-            <small class="text-muted align-self-center" id="cfgmsg"></small>
-          </div>
+      <section class="panel log-panel" aria-labelledby="logTitle">
+        <div class="panel-heading">
+          <h2 id="logTitle">运行日志<span id="logCount">0 行</span></h2>
+          <div class="log-tools"><button class="text-button" onclick="copyLog()">复制</button><button class="text-button" onclick="downloadLog()">下载</button><button class="text-button" onclick="clearLog()">清空显示</button></div>
         </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header bg-white d-flex align-items-center">
-          <strong>运行日志</strong>
-          <span class="badge bg-light text-dark border ms-2 fw-normal" id="logCount">0 行</span>
-          <button class="btn btn-outline-secondary btn-sm ms-auto" onclick="clearLog()">清空显示</button>
-        </div>
-        <div class="card-body"><div id="log"></div></div>
-      </div>
+        <div class="log-meta"><span id="logHint">仅保留最近 800 行 · 滚动到底部自动跟随</span><span class="mono">Console</span></div>
+        <pre id="log" tabindex="0" aria-label="运行日志"></pre>
+      </section>
     </div>
   </div>
+
+  <footer class="page-footer"><span>张雪峰 · 在浙大，练起来！</span><span>本地连接 / GCJ02 路线 / iOS 14+</span></footer>
 </main>
-<div class="toast-float" id="toast"></div>
-<script src="/static/bootstrap.bundle.min.js"></script>
+<div class="toast-float" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 <script src="/static/leaflet.js"></script>
 <script type="module" src="/static/js/app.js"></script>
-</body></html>
+</body>
+</html>

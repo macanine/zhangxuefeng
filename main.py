@@ -60,11 +60,11 @@ def _serve_device(dvt, pin, loc):
             _clear_location(dvt)
         return
     try:
-        v = run.resolve_speed()
+        run.resolve_speed()
         print("设备已连接, 开始模拟跑步...", flush=True)
-        run.run(dvt, loc, v)
+        run.run(dvt, loc)
     except ValueError as e:
-        die(f"配速非法 ({e})", "config.yaml 的 pace 如 \"4:25\", 不能为空.")
+        die(f"运行参数或路线非法 ({e})", "检查 config.yaml 的配速、采样参数和路线；pace 如 \"4:25\"。")
     except KeyboardInterrupt:
         logger.debug("get KeyboardInterrupt (inner)")
     finally:
@@ -72,6 +72,8 @@ def _serve_device(dvt, pin, loc):
 
 
 def main():
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
     ap = argparse.ArgumentParser(description="iOS 14+ 真机模拟跑步 / 定点定位")
     ap.add_argument("--pair-timeout", type=float, default=60,
                     help="等手机点信任的最长秒数 (默认60)")
@@ -80,7 +82,7 @@ def main():
     ap.add_argument("--pair-only", action="store_true",
                     help="只做预检配对, 不建隧道不跑步")
     ap.add_argument("--pin", type=str, default="",
-                    help='定点模式: "纬度,经度" (WGS-84, 与地图点击值一致), '
+                    help='定点模式: "纬度,经度" (WGS-84), '
                          '如 --pin "30.304123,120.085456"')
     args = ap.parse_args()
 
@@ -113,10 +115,10 @@ def main():
             loc = route_mod.get_route()
             print(f"路线就绪: {config.config.routeConfig} ({len(loc)}点)", flush=True)
         except FileNotFoundError as e:
-            die(f"路线文件不存在: {config.config.routeConfig}", "新建 .json 粘百度 BD-09 点, 见 README 第4节.")
+            die(f"路线文件不存在: {config.config.routeConfig}", "新建 .json 保存高德 GCJ-02 点数组，见 README 第5节。")
         except Exception as e:
             die(f"路线解析失败: {type(e).__name__}: {e}",
-                "格式: {\"lng\":\"120.x\",\"lat\":\"30.x\"} 逗号分隔, BD-09 坐标.")
+                "格式: [{\"lng\":120.08,\"lat\":30.31}, ...]，GCJ-02 坐标且至少3个不同点。")
     else:
         print(f"定点模式: {pin[0]},{pin[1]} (WGS-84)", flush=True)
 

@@ -29,7 +29,6 @@ def check_root():
 
 def preflight(pair_timeout=60):
     check_platform()
-    check_root()
     print("[1/4] 查设备与配对… (保持手机解锁亮屏)", flush=True)
     try:
         lockdown = connect.ensure_usbmux_paired(
@@ -44,6 +43,8 @@ def preflight(pair_timeout=60):
         raise InitError(str(e), getattr(e, "hint", "")) from e
     print(f"  系统版本 {ver}", flush=True)
     major = int(str(ver).split(".")[0]) if str(ver).split(".")[0].isdigit() else 0
+    if major >= 17:
+        check_root()
     if major >= 16:
         try:
             connect.check_developer_mode(lockdown)

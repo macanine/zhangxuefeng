@@ -1,169 +1,124 @@
-
-import { $, toast } from "./api.js";
+import { $ } from "./api.js";
 
 export const ZJU_FALLBACK = [30.304, 120.083];
-
-let leafMap = null;
-let leafLayers = [];
-let runnerTimer = null;
-let pickMarker = null;
-let pinMarker = null;
+let map, routeLayers = [], pickMarker, pinMarker, routeBounds, lastRouteKey = "", lastData;
 let hooks = { isPinMode: () => false, onPick: () => {} };
-
-export function initMap(h) {
-  hooks = { ...hooks, ...(h || {}) };
-}
-
-export function ensureMap(center, zoom) {
-  if (leafMap) return leafMap;
-  leafMap = window.L.map("map").setView(center || ZJU_FALLBACK, zoom || 15);
-  window.L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(leafMap);
-  leafMap.on("click", e => {
+const points = values => (values || []).map(p => Array.isArray(p) ? p : [Number(p.lat), Number(p.lng)]).filter(p => p.every(Number.isFinite));
+const notice = text => { $("mapNotice").textContent = text; $("mapNotice").hidden = !text; };
+export function initMap(value) { hooks = { ...hooks, ...value }; }
+export function ensureMap(center = ZJU_FALLBACK, zoom = 15) {
+  if (map) return map;
+  map = window.L.map("map", { scrollWheelZoom: false }).setView(center, zoom);
+  const tiles = window.L.tileLayer("https://webrd0{s}.is.autonavi.com/appmaptile?style=7&lang=zh_cn&size=1&scale=1&x={x}&y={y}&z={z}", {
+    subdomains: ["1", "2", "3", "4"], maxZoom: 18, attribution: '底图 © 高德地图 · GCJ02',
+  }).addTo(map);
+  tiles.on("tileerror", () => notice("底图暂时无法加载，请检查网络。路线轨迹仍可查看；自由选点建议手动输入已知的 GCJ02 坐标。"));
+  map.on("click", event => {
     if (!hooks.isPinMode()) return;
-    const lat = +e.latlng.lat.toFixed(6);
-    const lng = +e.latlng.lng.toFixed(6);
-    if (pickMarker) leafMap.removeLayer(pickMarker);
-    pickMarker = window.L.circleMarker([lat, lng],
-      { radius: 8, color: "#fff", weight: 2, fillColor: "#f59e0b", fillOpacity: 1 }).addTo(leafMap);
-    pickMarker.bindTooltip("已选点，点击「设为手机定位」生效").openTooltip();
+    const lat = +event.latlng.lat.toFixed(6), lng = +event.latlng.lng.toFixed(6);
+    updatePick(lat, lng);
     hooks.onPick(lat, lng);
   });
-  return leafMap;
+  return map;
 }
-
+export function updatePick(lat, lng) {
+  if (!window.L || !map || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  if (pickMarker) map.removeLayer(pickMarker);
+  pickMarker = window.L.circleMarker([lat, lng], { radius: 8, color: "#fff", weight: 3, fillColor: "#e30613", fillOpacity: 1 }).addTo(map);
+  pickMarker.bindTooltip("待确认选点 · GCJ02").openTooltip();
+}
 export function invalidateMap() {
-  if (window.L && leafMap) setTimeout(() => leafMap.invalidateSize(), 60);
+  if (map) setTimeout(() => map.invalidateSize(), 60);
+  else if (lastData && !hooks.isPinMode()) drawMapFallback(lastData.raw, lastData.lap);
 }
-
 export function clearMapLayers() {
-  if (!window.L || !leafMap) return;
-  leafLayers.forEach(l => { try { leafMap.removeLayer(l); } catch (e) {} });
-  leafLayers = [];
-  if (runnerTimer) { clearInterval(runnerTimer); runnerTimer = null; }
-  if (pinMarker) { leafMap.removeLayer(pinMarker); pinMarker = null; }
+  if (map) {
+    routeLayers.forEach(layer => map.removeLayer(layer));
+    if (pickMarker) map.removeLayer(pickMarker);
+  }
+  routeLayers = []; pickMarker = null; lastRouteKey = "";
 }
-
 export function clearPinMarker() {
-  if (window.L && leafMap && pinMarker) {
-    leafMap.removeLayer(pinMarker);
-    pinMarker = null;
-  }
+  if (map && pinMarker) map.removeLayer(pinMarker);
+  pinMarker = null;
 }
-
 export function drawConfirmedPin(pin) {
-  if (!pin || !window.L || !leafMap) return;
-  if (pinMarker) {
-    const o = pinMarker.getLatLng();
-    if (Math.abs(o.lat - pin.lat) < 1e-9 && Math.abs(o.lng - pin.lng) < 1e-9) return;
-    leafMap.removeLayer(pinMarker);
-  }
-  pinMarker = window.L.circleMarker([pin.lat, pin.lng],
-    { radius: 9, color: "#fff", weight: 2, fillColor: "#2563eb", fillOpacity: 1 }).addTo(leafMap);
-  pinMarker.bindTooltip("手机定位在这里");
+  if (!pin || !window.L) return;
+  ensureMap([pin.lat, pin.lng]);
+  if (pinMarker) { pinMarker.setLatLng([pin.lat, pin.lng]); return; }
+  pinMarker = window.L.circleMarker([pin.lat, pin.lng], { radius: 9, color: "#fff", weight: 3, fillColor: "#111111", fillOpacity: 1 }).addTo(map);
+  pinMarker.bindTooltip("当前手机定位 · GCJ02");
 }
-
 export function drawPinBase() {
-  if (!window.L) { drawPinFallback(); ensureLeaflet(); return; }
-  $("map_fallback").style.display = "none";
-  $("map").style.display = "block";
-  ensureMap(ZJU_FALLBACK, 15);
-  setTimeout(() => leafMap.invalidateSize(), 50);
+  if (!window.L) {
+    $("map").style.display = "none"; $("map_fallback").style.display = "block";
+    drawCanvas([], []);
+    notice("地图库尚未加载。可手动输入 GCJ02 经纬度完成定点，联网后刷新恢复地图。");
+    ensureLeaflet(drawPinBase); return;
+  }
+  $("map_fallback").style.display = "none"; $("map").style.display = "block";
+  ensureMap(); invalidateMap();
 }
-
-export function drawPinFallback() {
-  $("map").style.display = "none";
-  const cv = $("map_fallback");
-  cv.style.display = "block";
-  const ctx = cv.getContext("2d");
-  const W = cv.clientWidth || 600;
-  ctx.clearRect(0, 0, W, 340);
-  ctx.fillStyle = "#64748b";
-  ctx.font = "13px sans-serif";
-  ctx.fillText("离线模式：地图不可用，请联网后使用自由选点", 12, 20);
+export function drawMapFallback(raw = [], lap = []) {
+  $("map").style.display = "none"; $("map_fallback").style.display = "block";
+  drawCanvas(points(raw), points(lap));
+  notice("离线轨迹预览 · 底图不可用，路线数据仍可查看。联网后刷新可恢复地图。");
 }
-
-export function drawMapFallback(raw, lap) {
-  $("map").style.display = "none";
-  const cv = $("map_fallback");
-  cv.style.display = "block";
-  const ctx = cv.getContext("2d");
-  const W = cv.clientWidth;
-  const H = 340;
-  const dpr = window.devicePixelRatio || 1;
-  cv.width = W * dpr;
-  cv.height = H * dpr;
-  ctx.scale(dpr, dpr);
-  ctx.clearRect(0, 0, W, H);
+function drawCanvas(raw, lap) {
+  const canvas = $("map_fallback"), ctx = canvas.getContext("2d");
+  const width = canvas.clientWidth || 600, height = canvas.clientHeight || 400, ratio = window.devicePixelRatio || 1;
+  canvas.width = width * ratio; canvas.height = height * ratio; ctx.scale(ratio, ratio);
+  ctx.clearRect(0, 0, width, height);
+  ctx.strokeStyle = "#e2e2e2"; ctx.lineWidth = 1;
+  for (let x = 0; x < width; x += 32) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke(); }
+  for (let y = 0; y < height; y += 32) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke(); }
   const all = raw.concat(lap);
   if (!all.length) return;
-  const mla = Math.min(...all.map(p => p.lat));
-  const xla = Math.max(...all.map(p => p.lat));
-  const mlo = Math.min(...all.map(p => p.lng));
-  const xlo = Math.max(...all.map(p => p.lng));
-  const kx = Math.cos((mla + xla) / 2 * Math.PI / 180);
-  const sx = (xlo - mlo) * kx || 1e-9;
-  const sy = (xla - mla) || 1e-9;
-  const sc = Math.min((W - 40) / sx, (H - 40) / sy);
-  const X = lng => (lng - mlo) * kx * sc + (W - sx * sc) / 2;
-  const Y = lat => H - ((lat - mla) * sc + (H - sy * sc) / 2);
-  ctx.strokeStyle = "#2563eb";
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  lap.forEach((p, i) => i ? ctx.lineTo(X(p.lng), Y(p.lat)) : ctx.moveTo(X(p.lng), Y(p.lat)));
-  ctx.closePath();
-  ctx.stroke();
-  ctx.fillStyle = "#f43f5e";
-  for (const p of raw) { ctx.beginPath(); ctx.arc(X(p.lng), Y(p.lat), 2.2, 0, 7); ctx.fill(); }
-  ctx.fillStyle = "#16a34a";
-  ctx.beginPath();
-  ctx.arc(X(raw[0].lng), Y(raw[0].lat), 4.5, 0, 7);
-  ctx.fill();
-  ctx.fillStyle = "#64748b";
-  ctx.font = "12px sans-serif";
-  ctx.fillText("离线模式：蓝线=单圈轨迹 红点=路线点 绿点=起点", 10, 16);
+  let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
+  all.forEach(([lat, lng]) => { minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat); minLng = Math.min(minLng, lng); maxLng = Math.max(maxLng, lng); });
+  const cos = Math.cos((minLat + maxLat) / 2 * Math.PI / 180);
+  const dx = (maxLng - minLng) * cos || 1e-9, dy = maxLat - minLat || 1e-9;
+  const scale = Math.min((width - 64) / dx, (height - 64) / dy);
+  const X = lng => (lng - minLng) * cos * scale + (width - dx * scale) / 2;
+  const Y = lat => height - ((lat - minLat) * scale + (height - dy * scale) / 2);
+  ctx.strokeStyle = "#111111"; ctx.lineWidth = 3; ctx.beginPath();
+  (lap.length ? lap : raw).forEach(([lat, lng], i) => i ? ctx.lineTo(X(lng), Y(lat)) : ctx.moveTo(X(lng), Y(lat))); ctx.stroke();
+  ctx.fillStyle = "#e30613";
+  raw.forEach(([lat, lng]) => { ctx.beginPath(); ctx.arc(X(lng), Y(lat), 2.5, 0, Math.PI * 2); ctx.fill(); });
+  const start = raw[0] || lap[0];
+  ctx.fillStyle = "#111111"; ctx.beginPath(); ctx.arc(X(start[1]), Y(start[0]), 7, 0, Math.PI * 2); ctx.fill();
+  ctx.font = "13px sans-serif"; ctx.fillText("起点", X(start[1]) + 12, Y(start[0]) - 10);
 }
-
-export function drawMapOSM(d) {
-  $("map_fallback").style.display = "none";
-  $("map").style.display = "block";
-  ensureMap([d.wgs_raw[0][0], d.wgs_raw[0][1]], 15);
-  clearMapLayers();
-  const lapLine = window.L.polyline(d.wgs_lap, { color: "#2563eb", weight: 4 }).addTo(leafMap);
-  leafLayers.push(lapLine);
-  d.wgs_raw.forEach(p => {
-    leafLayers.push(window.L.circleMarker(p,
-      { radius: 2.5, color: "#f43f5e", weight: 1, fillOpacity: 0.85 }).addTo(leafMap));
-  });
-  leafLayers.push(window.L.circleMarker(d.wgs_raw[0],
-    { radius: 6, color: "#16a34a", fillOpacity: 1, weight: 2, fillColor: "#16a34a" }).addTo(leafMap));
-  const runner = window.L.circleMarker(d.wgs_lap[0],
-    { radius: 7, color: "#ffffff", weight: 2, fillColor: "#2563eb", fillOpacity: 1 }).addTo(leafMap);
-  leafLayers.push(runner);
-  runner.bindTooltip("配速试算小人：按单圈用时循环跑");
-  const t0 = Date.now();
-  const n = d.wgs_lap.length;
-  runnerTimer = setInterval(() => {
-    const el = (Date.now() - t0) / 1000 % d.lap_s;
-    runner.setLatLng(d.wgs_lap[Math.floor(el / d.lap_s * n) % n]);
-  }, 500);
-  leafMap.fitBounds(lapLine.getBounds(), { padding: [25, 25] });
+export function drawMap(data) {
+  lastData = data;
+  const raw = points(data.raw), lap = points(data.lap);
+  if (!raw.length && !lap.length) { drawMapFallback(); notice("路线没有有效坐标，请检查路线文件后重试。"); return; }
+  if (!window.L) { drawMapFallback(data.raw, data.lap); ensureLeaflet(() => hooks.isPinMode() ? drawPinBase() : drawMap(lastData)); return; }
+  $("map_fallback").style.display = "none"; $("map").style.display = "block";
+  ensureMap(raw[0] || lap[0]);
+  const key = JSON.stringify([raw, lap]);
+  if (key === lastRouteKey) return;
+  const rawKey = JSON.stringify(raw), routeChanged = map._routeRawKey !== rawKey;
+  clearMapLayers(); lastRouteKey = key; map._routeRawKey = rawKey;
+  const line = window.L.polyline(lap.length ? lap : raw, { color: "#111111", weight: 3, opacity: .9 }).addTo(map);
+  routeLayers.push(line);
+  raw.forEach(p => routeLayers.push(window.L.circleMarker(p, { radius: 2.5, color: "#e30613", weight: 1, fillOpacity: .9 }).addTo(map)));
+  const start = window.L.circleMarker(raw[0] || lap[0], { radius: 7, color: "#fff", weight: 3, fillColor: "#111111", fillOpacity: 1 }).addTo(map);
+  start.bindTooltip("路线起点", { permanent: true, direction: "top", className: "start-label" }); routeLayers.push(start);
+  routeBounds = line.getBounds();
+  if (routeChanged) recenterRoute();
 }
-
-
+export function recenterRoute() {
+  if (map && routeBounds) map.fitBounds(routeBounds, { padding: [40, 40], maxZoom: 17 });
+  else if (lastData) drawMapFallback(lastData.raw, lastData.lap);
+}
 export function ensureLeaflet(onReady) {
-  if (window.L || window._lflTried) return;
+  if (window.L) { if (onReady) onReady(); return; }
+  if (window._lflTried) return;
   window._lflTried = true;
-  const c = document.createElement("link");
-  c.rel = "stylesheet";
-  c.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
-  document.head.appendChild(c);
-  const s = document.createElement("script");
-  s.async = true;
-  s.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
-  s.onload = function () {
-    toast("在线地图库加载成功");
-    if (typeof onReady === "function") onReady();
-  };
-  document.head.appendChild(s);
+  const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.appendChild(css);
+  const script = document.createElement("script"); script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; script.async = true;
+  script.onload = () => { notice(""); if (onReady) onReady(); };
+  script.onerror = () => notice("地图库加载失败，已保留离线轨迹。请检查网络后刷新页面。");
+  document.head.appendChild(script);
 }
